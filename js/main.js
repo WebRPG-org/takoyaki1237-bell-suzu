@@ -1,187 +1,161 @@
-(function () {
-  const games = window.GAMES || [];
-  const grid = document.getElementById("grid");
-  const filters = document.getElementById("filters");
-  const modal = document.getElementById("modal");
-  const modalBody = document.getElementById("modal-body");
-  const panel = modal.querySelector(".modal__panel");
-  let lastFocus = null;
+//=============================================================================
+// main.js v1.10.0
+//=============================================================================
 
-  document.getElementById("year").textContent = new Date().getFullYear();
+const scriptUrls = [
+    "js/libs/pixi.js",
+    "js/libs/pako.min.js",
+    "js/libs/localforage.min.js",
+    "js/libs/effekseer.min.js",
+    "js/libs/vorbisdecoder.js",
+    "js/rmmz_core.js",
+    "js/rmmz_managers.js",
+    "js/rmmz_objects.js",
+    "js/rmmz_scenes.js",
+    "js/rmmz_sprites.js",
+    "js/rmmz_windows.js",
+    "js/plugins.js"
+];
+const effekseerWasmUrl = "js/libs/effekseer.wasm";
 
-  // ---- helpers ----
-  function el(tag, attrs, children) {
-    const node = document.createElement(tag);
-    Object.entries(attrs || {}).forEach(([k, v]) => {
-      if (k === "class") node.className = v;
-      else if (k === "text") node.textContent = v;
-      else node.setAttribute(k, v);
-    });
-    (children || []).forEach((c) => node.append(c));
-    return node;
-  }
-
-  function thumb(game) {
-    const t = el("div", { class: "thumb", "aria-hidden": "true" });
-    if (game.thumbnail) {
-      t.style.backgroundImage = `url("${game.thumbnail}")`;
-    } else {
-      const c = game.colors || ["#2b4a8a", "#0f1b33"];
-      t.style.background = `linear-gradient(160deg, ${c[0]}, ${c[1]})`;
-      t.textContent = game.icon || "🔔";
+class Main {
+    constructor() {
+        this.xhrSucceeded = false;
+        this.loadCount = 0;
+        this.error = null;
     }
-    return t;
-  }
 
-  function tagList(game) {
-    return el("div", { class: "tags" }, (game.tags || []).map((t) => el("span", { class: "tag", text: t })));
-  }
+    run() {
+        this.showLoadingSpinner();
+        this.testXhr();
+        this.hookNwjsClose();
+        this.loadMainScripts();
+    }
 
-  // ---- list & filter ----
-  function renderFilters() {
-    const genres = ["すべて", ...new Set(games.map((g) => g.genre))];
-    genres.forEach((name, i) => {
-      const b = el("button", { class: "chip", type: "button", "aria-pressed": String(i === 0), text: name });
-      b.addEventListener("click", () => {
-        filters.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", "false"));
-        b.setAttribute("aria-pressed", "true");
-        renderGrid(i === 0 ? null : name);
-      });
-      filters.append(b);
-    });
-  }
+    showLoadingSpinner() {
+        const loadingSpinner = document.createElement("div");
+        const loadingSpinnerImage = document.createElement("div");
+        loadingSpinner.id = "loadingSpinner";
+        loadingSpinnerImage.id = "loadingSpinnerImage";
+        loadingSpinner.appendChild(loadingSpinnerImage);
+        document.body.appendChild(loadingSpinner);
+    }
 
-  function renderGrid(genre) {
-    grid.replaceChildren();
-    games.filter((g) => !genre || g.genre === genre).forEach((g) => {
-      const card = el("button", { class: "card", type: "button", "aria-haspopup": "dialog" }, [
-        thumb(g),
-        el("div", { class: "card__body" }, [
-          el("span", { class: "card__genre", text: g.genre }),
-          el("h3", { class: "card__title", text: g.title }),
-          el("p", { class: "card__summary", text: g.summary }),
-          tagList(g)
-        ])
-      ]);
-      card.addEventListener("click", () => openModal(g));
-      grid.append(card);
-    });
-  }
-
-  // ---- modal ----
-  function playArea(game) {
-    const wrap = el("div", {});
-    const actions = el("div", { class: "actions" });
-    const player = el("div", { class: "player" });
-    player.hidden = true;
-
-    (game.play || []).forEach((p) => {
-      const ready = Boolean(p.url);
-      if (p.type === "embed") {
-        const b = el("button", { class: "btn btn--primary", type: "button", text: "▶ ブラウザで遊ぶ" });
-        if (!ready) b.setAttribute("aria-disabled", "true");
-        b.addEventListener("click", () => {
-          if (!ready) return showNotice(wrap, "このゲームは準備中です。もうしばらくお待ちください。");
-          if (player.hidden) {
-            const frame = el("iframe", { src: p.url, title: game.title + " のプレイ画面", allowfullscreen: "", allow: "fullscreen; autoplay; gamepad" });
-            if (p.aspect) frame.style.aspectRatio = p.aspect;
-            const full = el("button", { class: "btn", type: "button", text: "全画面" });
-            full.addEventListener("click", () => frame.requestFullscreen && frame.requestFullscreen());
-            player.replaceChildren(frame, el("div", { class: "player__bar" }, [full]));
-            player.hidden = false;
-            player.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          }
-        });
-        actions.append(b);
-      } else {
-        const isDl = p.type === "download";
-        const a = el("a", { class: "btn", text: p.label || (isDl ? "⬇ ダウンロード" : "外部サイトで見る") });
-        if (ready) {
-          a.href = p.url;
-          if (isDl) a.setAttribute("download", "");
-          else { a.target = "_blank"; a.rel = "noopener"; }
-        } else {
-          a.href = "#";
-          a.setAttribute("aria-disabled", "true");
-          a.addEventListener("click", (e) => { e.preventDefault(); showNotice(wrap, "このリンクは準備中です。"); });
+    eraseLoadingSpinner() {
+        const loadingSpinner = document.getElementById("loadingSpinner");
+        if (loadingSpinner) {
+            document.body.removeChild(loadingSpinner);
         }
-        actions.append(a);
-      }
-    });
-    wrap.append(actions, player);
-    return wrap;
-  }
-
-  function showNotice(wrap, msg) {
-    let n = wrap.querySelector(".notice");
-    if (!n) { n = el("p", { class: "notice", role: "status" }); wrap.append(n); }
-    n.textContent = msg;
-  }
-
-  function openModal(game) {
-    lastFocus = document.activeElement;
-    panel.setAttribute("aria-labelledby", "modal-title");
-    const shots = (game.screenshots || []).length
-      ? el("div", { class: "shots" }, game.screenshots.map((s) => el("img", { src: s, alt: game.title + " のスクリーンショット", loading: "lazy" })))
-      : null;
-    const detail = el("div", { class: "detail" }, [
-      el("span", { class: "card__genre", text: game.genre }),
-      el("h3", { id: "modal-title", text: game.title }),
-      el("p", { text: game.description }),
-      tagList(game),
-      ...(shots ? [shots] : []),
-      el("dl", {}, [el("dt", { text: "操作方法" }), el("dd", { text: game.controls || "-" })]),
-      playArea(game)
-    ]);
-    modalBody.replaceChildren(thumb(game), detail);
-    modal.hidden = false;
-    document.body.classList.add("is-locked");
-    modal.querySelector(".modal__close").focus();
-  }
-
-  function closeModal() {
-    modal.hidden = true;
-    modalBody.replaceChildren(); // iframeも破棄してゲームを止める
-    document.body.classList.remove("is-locked");
-    if (lastFocus) lastFocus.focus();
-  }
-
-  modal.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeModal(); });
-  document.addEventListener("keydown", (e) => {
-    if (modal.hidden) return;
-    if (e.key === "Escape") return closeModal();
-    if (e.key === "Tab") { // フォーカストラップ
-      const f = [...panel.querySelectorAll("button, a[href], iframe")].filter((n) => !n.hidden && n.offsetParent !== null);
-      if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
-  });
 
-  // ---- mobile nav ----
-  const toggle = document.querySelector(".nav-toggle");
-  const nav = document.getElementById("nav");
-  toggle.addEventListener("click", () => {
-    const open = nav.classList.toggle("is-open");
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.setAttribute("aria-label", open ? "メニューを閉じる" : "メニューを開く");
-  });
-  nav.addEventListener("click", (e) => {
-    if (e.target.tagName === "A") { nav.classList.remove("is-open"); toggle.setAttribute("aria-expanded", "false"); }
-  });
+    testXhr() {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", document.currentScript.src);
+        xhr.onload = () => (this.xhrSucceeded = true);
+        xhr.send();
+    }
 
-  // ---- feedback link (Google フォームのURLは index.html の data-url に設定) ----
-  const fbLink = document.getElementById("feedback-link");
-  const fbNotice = document.getElementById("feedback-notice");
-  const fbUrl = fbLink.dataset.url;
-  if (fbUrl) {
-    fbLink.href = fbUrl;
-  } else {
-    fbLink.setAttribute("aria-disabled", "true");
-    fbLink.addEventListener("click", (e) => { e.preventDefault(); fbNotice.hidden = false; });
-  }
+    hookNwjsClose() {
+        // [Note] When closing the window, the NW.js process sometimes does
+        //   not terminate properly. This code is a workaround for that.
+        if (typeof nw === "object") {
+            nw.Window.get().on("close", () => nw.App.quit());
+        }
+    }
 
-  renderFilters();
-  renderGrid(null);
-})();
+    loadMainScripts() {
+        for (const url of scriptUrls) {
+            const script = document.createElement("script");
+            script.type = "text/javascript";
+            script.src = url;
+            script.async = false;
+            script.defer = true;
+            script.onload = this.onScriptLoad.bind(this);
+            script.onerror = this.onScriptError.bind(this);
+            script._url = url;
+            document.body.appendChild(script);
+        }
+        this.numScripts = scriptUrls.length;
+        window.addEventListener("load", this.onWindowLoad.bind(this));
+        window.addEventListener("error", this.onWindowError.bind(this));
+    }
+
+    onScriptLoad() {
+        if (++this.loadCount === this.numScripts) {
+            PluginManager.setup($plugins);
+        }
+    }
+
+    onScriptError(e) {
+        this.printError("Failed to load", e.target._url);
+    }
+
+    printError(name, message) {
+        this.eraseLoadingSpinner();
+        if (!document.getElementById("errorPrinter")) {
+            const errorPrinter = document.createElement("div");
+            errorPrinter.id = "errorPrinter";
+            errorPrinter.innerHTML = this.makeErrorHtml(name, message);
+            document.body.appendChild(errorPrinter);
+        }
+    }
+
+    makeErrorHtml(name, message) {
+        const nameDiv = document.createElement("div");
+        const messageDiv = document.createElement("div");
+        nameDiv.id = "errorName";
+        messageDiv.id = "errorMessage";
+        nameDiv.innerHTML = name;
+        messageDiv.innerHTML = message;
+        return nameDiv.outerHTML + messageDiv.outerHTML;
+    }
+
+    onWindowLoad() {
+        if (!this.xhrSucceeded) {
+            const message = "Your browser does not allow to read local files.";
+            this.printError("Error", message);
+        } else if (this.isPathRandomized()) {
+            const message = "Please move the Game.app to a different folder.";
+            this.printError("Error", message);
+        } else if (this.error) {
+            this.printError(this.error.name, this.error.message);
+        } else {
+            this.initEffekseerRuntime();
+        }
+    }
+
+    onWindowError(event) {
+        if (!this.error) {
+            this.error = event.error;
+        }
+    }
+
+    isPathRandomized() {
+        // [Note] We cannot save the game properly when Gatekeeper Path
+        //   Randomization is in effect.
+        return (
+            typeof process === "object" &&
+            process.mainModule.filename.startsWith("/private/var")
+        );
+    }
+
+    initEffekseerRuntime() {
+        const onLoad = this.onEffekseerLoad.bind(this);
+        const onError = this.onEffekseerError.bind(this);
+        effekseer.initRuntime(effekseerWasmUrl, onLoad, onError);
+    }
+
+    onEffekseerLoad() {
+        this.eraseLoadingSpinner();
+        SceneManager.run(Scene_Boot);
+    }
+
+    onEffekseerError() {
+        this.printError("Failed to load", effekseerWasmUrl);
+    }
+}
+
+const main = new Main();
+main.run();
+
+//-----------------------------------------------------------------------------
